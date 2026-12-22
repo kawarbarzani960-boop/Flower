@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ASCII Bouquet</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; }
+    body {
+      background: #090a0d;
+      color: #d6dde6;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      height: 100dvh;
+      display: grid;
+      grid-template-rows: 1.25fr 1fr;
+      overflow: hidden;
+    }
+    canvas { width: 100%; height: 100%; display: block; }
+    .code-pane {
+      border-top: 1px solid #202530;
+      padding: 12px 14px;
+      overflow: hidden;
+      background: #07080b;
+    }
+    .code-inner {
+      font-size: 10px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: #9fb0c3;
+      will-change: transform;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div class="code-pane">
+    <pre class="code-inner" id="code"></pre>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("scene");
+    const ctx = canvas.getContext("2d");
+    const codeEl = document.getElementById("code");
+
+    codeEl.textContent = [
+      "function smoothstep(e0, e1, x) {",
+      "  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));",
+      "  return t * t * (3 - 2 * t);",
+      "}",
+      "",
+      "function buildWrapGrid(u, v, bloom) {",
+      "  const y = -1.35 + v * 1.45;",
+      "  const flare = 0.18 + Math.pow(v, 0.85) * (0.95 + 0.35 * bloom);",
+      "  const pleat = Math.sin(u * Math.PI * 14) * 0.05 * v;",
+      "  return [Math.cos(u) * (flare + pleat), y, Math.sin(u) * (flare + pleat)];",
+      "}",
+      "",
+      "function buildPetalRings(rings, bloom) {",
+      "  // Layered lily/rose sheets with curl + vertical lift",
+      "  for (let r = 0; r < rings; r++) {",
+      "    const open = smoothstep(0.05 * r, 0.75 + 0.15 * r, bloom);",
+      "    // compute (x, y, z) and surface shade...",
+      "  }",
+      "}",
+      "",
+      "function projectAndRasterize(pts, yaw, pitch, bloom) {",
+      "  // z-buffer per ASCII cell + luminance glyph ramp",
+      "}"
+    ].join("\n").repeat(3);
+
+    const glyphs = " .:-=+*#%@";
+    const smoothstep = (e0, e1, x) => {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    // Structured parametric surfaces (wrap + leaves + 3 petal rings)
+    const points = [];
+    const pushPt = (x, y, z, kind, t) => points.push({ x, y, z, kind, t });
+
+    // 1. Cone wrap
+    for (let vi = 0; vi <= 36; vi++) {
+      const v = vi / 36;
+      for (let ui = 0; ui < 96; ui++) {
+        const u = (ui / 96) * Math.PI * 2;
+        const y = -1.35 + v * 1.45;
+        const pleat = Math.sin(u * 12) * 0.045 * v;
+        const r = 0.16 + Math.pow(v, 0.85) * 1.05 + pleat;
+        pushPt(Math.cos(u) * r, y, Math.sin(u) * r, "wrap", v);
+      }
+    }
+
+    // 2. Green leaves & stems
+    for (let li = 0; li < 8; li++) {
+      const a = (li / 8) * Math.PI * 2 + 0.2;
+      for (let s = 0; s <= 24; s++) {
+        const t = s / 24;
+        const r = 0.25 + t * 1.15;
+        const y = -0.35 + Math.sin(t * Math.PI) * 0.75 + (li % 2) * 0.12;
+        pushPt(Math.cos(a) * r, y, Math.sin(a) * r, "leaf", t);
+      }
+    }
+
+    // 3. Layered flower petals
+    const layers = [
+      { count: 6, reach: 0.65, lift: 0.85, color: "inner", delay: 0.25 },
+      { count: 8, reach: 1.05, lift: 0.62, color: "mid",   delay: 0.12 },
+      { count: 10, reach: 1.38, lift: 0.35, color: "outer", delay: 0.0 }
+    ];
+    for (const layer of layers) {
+      for (let p = 0; p < layer.count; p++) {
+        const baseA = (p / layer.count) * Math.PI * 2 + layer.delay;
+        for (let ui = -10; ui <= 10; ui++) {
+          const u = ui / 10;
+          for (let vi = 0; vi <= 18; vi++) {
+            const v = vi / 18;
+            const width = Math.sin(v * Math.PI) * 0.42;
+            const a = baseA + u * width;
+            const r = 0.12 + v * layer.reach;
+            const cup = (1 - u * u) * 0.25 * v;
+            const y = 0.05 + Math.sin(v * Math.PI * 0.85) * layer.lift + cup;
+            pushPt(Math.cos(a) * r, y, Math.sin(a) * r, layer.color, v);
+          }
+        }
+      }
+    }
+
+    const start = performance.now();
+    function frame(now) {
+      const elapsed = (now - start) / 1000;
+      const bloom = smoothstep(0.2, 4.5, elapsed % 9);
+      const yaw = elapsed * 0.5;
+      const pitch = 0.28;
+
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      ctx.fillStyle = "#090a0d";
+      ctx.fillRect(0, 0, w, h);
+
+      const cell = Math.max(5, Math.min(8, Math.round(w / 58)));
+      const cols = Math.ceil(w / cell);
+      const rows = Math.ceil(h / cell);
+      const zBuf = new Float32Array(cols * rows).fill(-Infinity);
+      const grid = new Array(cols * rows).fill(null);
+
+      const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+      const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
+      const scale = Math.min(w * 0.68, h * 0.62);
+
+      for (const p of points) {
+        const growth = smoothstep(0, 1, bloom * 1.25 - p.t * 0.25);
+        if (growth <= 0.02) continue;
+
+        const px = p.x * (0.35 + 0.65 * growth);
+        const py = p.y * (0.35 + 0.65 * growth);
+        const pz = p.z * (0.35 + 0.65 * growth);
+
+        const rx = px * cosY - pz * sinY;
+        const rz0 = px * sinY + pz * cosY;
+        const ry = py * cosP - rz0 * sinP;
+        const rz = py * sinP + rz0 * cosP;
+
+        const persp = 1 / (2.35 - rz * 0.38);
+        const sx = w * 0.5 + rx * scale * persp;
+        const sy = h * 0.58 - ry * scale * persp;
+
+        const c = Math.floor(sx / cell);
+        const r = Math.floor(sy / cell);
+        if (c < 0 || c >= cols || r < 0 || r >= rows) continue;
+
+        const idx = r * cols + c;
+        if (rz > zBuf[idx]) {
+          zBuf[idx] = rz;
+          const shade = Math.max(0.32, Math.min(1.15, 0.72 + rz * 0.35));
+          let rgb;
+          if (p.kind === "wrap") rgb = [225, 205, 175];
+          else if (p.kind === "leaf") rgb = [95, 195, 130];
+          else if (p.kind === "inner") rgb = [255, 190, 215];
+          else if (p.kind === "mid") rgb = [245, 115, 170];
+          else rgb = [215, 75, 140];
+
+          grid[idx] = [
+            Math.min(255, Math.round(rgb[0] * shade)),
+            Math.min(255, Math.round(rgb[1] * shade)),
+            Math.min(255, Math.round(rgb[2] * shade)),
+            rz
+          ];
+        }
+      }
+
+      ctx.font = `bold ${Math.round(cell * 1.15)}px ui-monospace, monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const cellData = grid[r * cols + c];
+          if (!cellData) continue;
+          const [cr, cg, cb, rz] = cellData;
+          const gIdx = Math.max(
+            1,
+            Math.min(glyphs.length - 1, Math.floor(((rz + 1.4) / 2.8) * glyphs.length))
+          );
+          ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+          ctx.fillText(glyphs[gIdx], c * cell + cell * 0.5, r * cell + cell * 0.5);
+        }
+      }
+
+      const maxScroll = Math.max(0, codeEl.scrollHeight - codeEl.parentElement.clientHeight);
+      const scrollY = (elapsed * 22) % Math.max(1, maxScroll + 40);
+      codeEl.style.transform = `translateY(${-Math.min(maxScroll, scrollY)}px)`;
+
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>
