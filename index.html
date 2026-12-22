@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ASCII Bouquet</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; }
+    body {
+      background: #0b0c10;
+      color: #d6dde6;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      height: 100dvh;
+      display: grid;
+      grid-template-rows: 1.35fr 1fr;
+      overflow: hidden;
+    }
+    canvas { width: 100%; height: 100%; display: block; }
+    .code-pane {
+      border-top: 1px solid #222733;
+      padding: 14px 18px;
+      overflow: hidden;
+      font-size: 12px;
+      line-height: 1.45;
+      background: #090a0d;
+    }
+    .code-inner { will-change: transform; }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div class="code-pane">
+    <pre class="code-inner" id="code"></pre>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("scene");
+    const ctx = canvas.getContext("2d");
+    const codeEl = document.getElementById("code");
+
+    const sourceCode = Array.from({ length: 80 }, (_, i) =>
+      `${String(i + 315).padStart(4, " ")}  // petal_${i % 12}: curl = smoothstep(0.02, 1.0, t) * radius`
+    ).join("\n");
+    codeEl.textContent = sourceCode;
+
+    const glyphs = " .:-=+*#%@";
+    const smoothstep = (e0, e1, x) => {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = Math.floor(rect.width * dpr);
+      canvas.height = Math.floor(rect.height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    // Precompute a 3D bouquet point cloud (cone wrap + layered petals)
+    const points = [];
+    for (let i = 0; i < 4500; i++) {
+      const u = Math.random();
+      const v = Math.random();
+      const isWrap = u < 0.35;
+      if (isWrap) {
+        const y = -1.2 + v * 1.1;
+        const r = 0.15 + (y + 1.2) * 0.55;
+        const a = u * Math.PI * 2 * 18;
+        points.push({ x: Math.cos(a) * r, y, z: Math.sin(a) * r, kind: "wrap", seed: v });
+      } else {
+        const petal = i % 14;
+        const baseAngle = (petal / 14) * Math.PI * 2;
+        const spread = (v - 0.5) * 0.7;
+        const reach = 0.2 + Math.pow(u, 0.7) * 1.15;
+        const lift = Math.sin(u * Math.PI) * 0.75 + (petal % 3) * 0.15;
+        points.push({
+          x: Math.cos(baseAngle + spread) * reach,
+          y: lift - 0.15,
+          z: Math.sin(baseAngle + spread) * reach,
+          kind: "petal",
+          seed: u
+        });
+      }
+    }
+
+    const start = performance.now();
+    function frame(now) {
+      const elapsed = (now - start) / 1000;
+      const bloom = smoothstep(0, 6, elapsed % 12);
+      const yaw = elapsed * 0.45;
+
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      ctx.fillStyle = "#0b0c10";
+      ctx.fillRect(0, 0, w, h);
+
+      const cell = 8;
+      const cols = Math.ceil(w / cell);
+      const rows = Math.ceil(h / cell);
+      const zBuf = new Float32Array(cols * rows).fill(-Infinity);
+      const grid = new Array(cols * rows).fill(null);
+
+      const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+      const scale = Math.min(w, h) * 0.26;
+
+      for (const p of points) {
+        if (p.seed > 0.15 + bloom * 0.85) continue;
+        const rx = p.x * cosY - p.z * sinY;
+        const rz = p.x * sinY + p.z * cosY;
+        const ry = p.y * (0.35 + 0.65 * bloom);
+
+        const persp = 1 / (3.2 - rz * 0.45);
+        const sx = w * 0.5 + rx * scale * persp;
+        const sy = h * 0.58 - ry * scale * persp;
+
+        const c = Math.floor(sx / cell);
+        const r = Math.floor(sy / cell);
+        if (c < 0 || c >= cols || r < 0 || r >= rows) continue;
+
+        const idx = r * cols + c;
+        if (rz > zBuf[idx]) {
+          zBuf[idx] = rz;
+          const light = Math.max(0.25, Math.min(1, 0.65 + rz * 0.35));
+          grid[idx] = p.kind === "wrap"
+            ? `rgb(${Math.round(215*light)},${Math.round(175*light)},${Math.round(195*light)})`
+            : `rgb(${Math.round(245*light)},${Math.round(120*light)},${Math.round(175*light)})`;
+        }
+      }
+
+      ctx.font = `${cell}px ui-monospace, monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const color = grid[r * cols + c];
+          if (!color) continue;
+          const gIdx = Math.min(glyphs.length - 1, Math.floor(((zBuf[r * cols + c] + 1.5) / 3) * glyphs.length));
+          ctx.fillStyle = color;
+          ctx.fillText(glyphs[Math.max(1, gIdx)], c * cell + cell * 0.5, r * cell + cell * 0.5);
+        }
+      }
+
+      // Scroll the code pane smoothly
+      const maxScroll = Math.max(0, codeEl.scrollHeight - codeEl.parentElement.clientHeight);
+      const scrollY = ((elapsed * 28) % (maxScroll + 120)) - 60;
+      codeEl.style.transform = `translateY(${-Math.max(0, Math.min(maxScroll, scrollY))}px)`;
+
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>
